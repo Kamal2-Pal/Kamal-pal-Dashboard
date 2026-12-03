@@ -23,23 +23,33 @@ def click(driver, element):
 
 
 def switch_content_with(driver, selector: str, timeout=25):
-    """Switch to the default page or first iframe containing selector."""
+    """Switch into the page/iframe (including nested iframes) containing selector."""
+    def search_current_frame(depth=0):
+        if driver.find_elements(By.CSS_SELECTOR, selector):
+            return True
+        if depth >= 5:
+            return False
+        for frame in driver.find_elements(By.TAG_NAME, "iframe"):
+            try:
+                driver.switch_to.frame(frame)
+                if search_current_frame(depth + 1):
+                    return True
+                driver.switch_to.parent_frame()
+            except Exception:
+                try:
+                    driver.switch_to.parent_frame()
+                except Exception:
+                    driver.switch_to.default_content()
+        return False
+
     end = time.time() + timeout
     while time.time() < end:
         driver.switch_to.default_content()
         try:
-            if driver.find_elements(By.CSS_SELECTOR, selector):
+            if search_current_frame():
                 return
         except Exception:
             pass
-        for frame in driver.find_elements(By.TAG_NAME, "iframe"):
-            try:
-                driver.switch_to.default_content()
-                driver.switch_to.frame(frame)
-                if driver.find_elements(By.CSS_SELECTOR, selector):
-                    return
-            except Exception:
-                continue
         time.sleep(1)
     driver.switch_to.default_content()
     raise TimeoutException(f"Could not find {selector} in page/iframes")
@@ -90,6 +100,7 @@ def open_inventory(driver):
     driver.execute_script('openScreen("Inventory View", "inventoryViewBS", "fa fa-arrow-circle-right");')
     switch_content_with(driver, "#bySkuBinLabel", timeout=45)
     click(driver, driver.find_element(By.ID, "bySkuBinLabel"))
+    switch_content_with(driver, "#searchInventorySKUByBinButton", timeout=30)
     WebDriverWait(driver, 20).until(lambda d: d.find_element(By.ID, "searchInventorySKUByBinButton").is_displayed())
     click(driver, driver.find_element(By.ID, "searchInventorySKUByBinButton"))
     WebDriverWait(driver, 90).until(lambda d: d.find_element(By.ID, "exportInventorySKUByBinButton").is_enabled())
