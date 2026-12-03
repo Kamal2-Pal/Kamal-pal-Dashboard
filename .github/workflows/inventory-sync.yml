@@ -32,7 +32,7 @@ jobs:
       - name: Install automation dependencies
         run: python -m pip install -r requirements-inventory.txt
 
-      - name: Request and process Vinculum inventory report
+      - name: Request and process Vinculum inventory and ageing reports
         env:
           VINCULUM_USERNAME: ${{ secrets.VINCULUM_USERNAME }}
           VINCULUM_PASSWORD: ${{ secrets.VINCULUM_PASSWORD }}
