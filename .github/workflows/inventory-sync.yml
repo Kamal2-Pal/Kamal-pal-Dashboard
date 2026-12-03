@@ -1,6 +1,7 @@
 name: Daily Vinculum Inventory Sync
 
 on:
+  workflow_dispatch:
   schedule:
     # 09:30 PM India Standard Time (16:00 UTC), every day.
     - cron: "0 16 * * *"
