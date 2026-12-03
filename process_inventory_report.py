@@ -85,47 +85,60 @@ def read_headers(rows) -> tuple[int, dict[str, int]]:
 
 
 def get_qty_and_bin(row, headers: dict[str, int], header_width: int, row_number: int):
-    """Read Total Qty/Bin, correcting extra CSV cells before a trailing quantity."""
+    """Read Total Qty/Bin, recovering if a CSV row has shifted cells."""
     qty_index = headers["total qty"]
     bin_index = headers["bin"]
-    extra_cells = max(0, len(row) - header_width)
+    bucket_index = headers.get("inv bucket", bin_index + 1)
 
-    # Vinculum CSV sometimes leaves commas inside an unquoted text field. When
-    # Total Qty is the final header, it is safest to align from the row's end.
-    if extra_cells and qty_index == header_width - 1:
-        qty_parts = []
-        for value in reversed(row[-(extra_cells + 1):]):
-            try:
-                number(value)
-            except (TypeError, ValueError):
-                break
-            qty_parts.append(str(value).replace(",", "").strip())
-        if qty_parts:
-            qty = number("".join(reversed(qty_parts)))
-            qty_split_cells = len(qty_parts) - 1
-            bin_shift = max(0, extra_cells - qty_split_cells)
-            adjusted_bin_index = bin_index + bin_shift
-            if adjusted_bin_index >= len(row):
-                raise ValueError(f"CSV row {row_number}: could not align Bin column after extra cells")
-            bin_name = norm(row[adjusted_bin_index])
-            print(
-                f"CSV row {row_number}: aligned {extra_cells} extra cell(s); "
-                f"Bin column={adjusted_bin_index}, Total Qty={qty}",
-                flush=True,
-            )
-            return qty, bin_name
+    def is_bin_location(value: object) -> bool:
+        text = str(value or "").strip().lower()
+        return (
+            text.startswith("ngp")
+            or text in {"pac.p9", "saleable"}
+            or ("." in text and any(char.isdigit() for char in text))
+        )
 
+    # Normal case: the CSV follows its header exactly, so J is Total Qty.
     try:
         qty_value = row[qty_index] if len(row) > qty_index else 0
         qty = number(qty_value)
-    except (TypeError, ValueError) as exc:
-        value = row[qty_index] if len(row) > qty_index else "<missing>"
-        raise ValueError(
-            f"CSV row {row_number}: Total Qty cell is not numeric ({value!r}); "
-            f"headers map Total Qty to column {qty_index} and Bin to column {bin_index}."
-        ) from exc
-    bin_name = norm(row[bin_index]) if len(row) > bin_index else ""
-    return qty, bin_name
+        bin_name = norm(row[bin_index]) if len(row) > bin_index else ""
+        return qty, bin_name
+    except (TypeError, ValueError):
+        pass
+
+    # Some exported rows have extra cells before Bin. Search for the sequence
+    # Bin -> Inv Bucket -> numeric Total Qty while preserving their adjacency.
+    max_shift = min(8, max(0, len(row) - max(bin_index, bucket_index, qty_index) - 1))
+    for shift in range(max_shift + 1):
+        candidate_bin = bin_index + shift
+        candidate_bucket = bucket_index + shift
+        candidate_qty = qty_index + shift
+        if candidate_qty >= len(row):
+            continue
+        if not is_bin_location(row[candidate_bin]):
+            continue
+        bucket_value = norm(row[candidate_bucket]) if candidate_bucket < len(row) else ""
+        if not bucket_value:
+            continue
+        try:
+            qty = number(row[candidate_qty])
+        except (TypeError, ValueError):
+            continue
+        bin_name = norm(row[candidate_bin])
+        print(
+            f"CSV row {row_number}: recovered shifted Bin/Inv Bucket/Total Qty "
+            f"at columns {candidate_bin}/{candidate_bucket}/{candidate_qty} (shift {shift})",
+            flush=True,
+        )
+        return qty, bin_name
+
+    value = row[qty_index] if len(row) > qty_index else "<missing>"
+    raise ValueError(
+        f"CSV row {row_number}: Total Qty at column {qty_index} is not numeric ({value!r}); "
+        f"no Bin/Inv Bucket/Total Qty sequence found near the expected columns. "
+        f"Row width={len(row)}, header width={header_width}."
+    )
 
 
 def main() -> None:
