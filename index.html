@@ -67,9 +67,11 @@ th{background:#f7f9fb;position:sticky;top:0;z-index:1}
 .good{color:#187a43;font-weight:800}.bad{color:#c52f2f;font-weight:800}.risk{color:#a46d00;font-weight:800}.muted{color:#788594}
 .ops-summary{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-bottom:16px}.ops-card h3{font-size:13px;margin:0 0 7px}.ops-card .big{font-size:24px;font-weight:800}
 .sla-head{display:flex;justify-content:space-between;gap:16px;align-items:center;margin-bottom:14px}.sla-head h2{margin:0 0 5px}.sla-target{background:#fff;border:1px solid #dfe6ed;border-radius:99px;padding:10px 15px;text-align:center}
+.inventory-kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:16px}.inventory-kpi{background:#fff;border:1px solid #e1e6eb;border-radius:11px;padding:16px}.inventory-kpi small{color:#687686;text-transform:uppercase;font-size:10px;font-weight:800}.inventory-kpi strong{display:block;font-size:24px;margin-top:7px}.inventory-actions{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px}.inventory-table{min-width:760px}.inventory-status{font-size:12px;color:#637181}
 @media(max-width:1200px){.sla-kpis{grid-template-columns:repeat(4,1fr)}}
 @media(max-width:1000px){.kpis{grid-template-columns:repeat(3,1fr)}.header{align-items:flex-start;flex-direction:column}.ops-summary{grid-template-columns:1fr}}
 @media(max-width:650px){.kpis,.sla-kpis{grid-template-columns:repeat(2,1fr)}.grid{grid-template-columns:1fr}.wrap{padding:10px}.tabs{padding:9px}.header-search{min-width:100%}}
+@media(max-width:650px){.inventory-kpis{grid-template-columns:repeat(2,1fr)}.inventory-actions{align-items:flex-start;flex-direction:column}}
 </style>
 </head>
 <body>
@@ -106,6 +108,7 @@ th{background:#f7f9fb;position:sticky;top:0;z-index:1}
 <div class="tabs">
   <button class="tab active" data-tab="ordersTab">Order Fulfillment</button>
   <button class="tab" data-tab="slaTab">48H Ship SLA</button>
+  <button class="tab" data-tab="inventoryTab">Inventory Report</button>
 </div>
 
 <main class="wrap">
@@ -166,6 +169,15 @@ th{background:#f7f9fb;position:sticky;top:0;z-index:1}
   <section class="table-card"><div class="section-title">Open &gt;48H — Order-wise Remarks (Col B Google Sheet)</div><div class="table-wrap"><table><thead><tr><th>Order No</th><th>Warehouse</th><th>Order Create Date</th><th>Open Hours</th><th>WH Remarks (Live Sheet)</th></tr></thead><tbody id="slaOpen48RemarksTbody"></tbody></table></div></section>
   <section class="table-card"><div class="section-title">48H SLA Order Details</div><div class="note" id="slaNote"></div><div class="table-wrap"><table><thead id="slaThead"></thead><tbody id="slaTbody"></tbody></table></div></section>
 </section>
+
+<section id="inventoryTab" class="tab-panel">
+  <section class="table-card">
+    <div class="inventory-actions"><div><div class="section-title" style="margin:0 0 5px">Inventory Report</div><div class="inventory-status" id="inventoryStatus">Daily Vinculum inventory snapshots</div></div><button id="inventoryRefreshButton" type="button">↻ Refresh Inventory</button></div>
+    <div class="note">Inventory SKU by Bin report • Books are matched using the SKU Master category; NGP* and PAC.P9 bins are Packaging; remaining stock is Auxiliary.</div>
+  </section>
+  <div class="inventory-kpis" id="inventoryKpis"></div>
+  <section class="table-card"><div class="section-title">Daily Inventory History</div><div class="note">Quantities are summed from Vinculum’s Total Qty column. Each date is replaced on successful same-day refresh.</div><div class="table-wrap"><table class="inventory-table"><thead id="inventoryThead"></thead><tbody id="inventoryTbody"></tbody></table></div></section>
+</section>
 </main>
 
 <script>
@@ -174,6 +186,8 @@ const GITHUB_REPO_NAME = "Kamal-pal-Dashboard";
 const GOOGLE_SHEET_CSV_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vR-CEeJBC89FWgtZHrFqn6shfhF614KWBSx6dJFlrDn3CNpHw4QUbHRzpjquqRFnc4TKdYDol0zQSwK/pub?gid=1507121858&single=true&output=csv";
 
 let googleSheetRemarksMap = {}; 
+const INVENTORY_DATA_URL = "inventory-data.json";
+function inventoryEscape(value){return String(value??"").replace(/[&<>"']/g,ch=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]))}
 
 window.addEventListener('DOMContentLoaded', () => {
   const user = sessionStorage.getItem("pw_user");
@@ -607,7 +621,32 @@ document.querySelectorAll(".tab").forEach(btn=>btn.addEventListener("click",()=>
   btn.classList.add("active");
   $(btn.dataset.tab).classList.add("active-panel");
   if(btn.dataset.tab==="slaTab"){initSlaFilters();applySlaFilters()}
+  if(btn.dataset.tab==="inventoryTab")loadInventoryData();
 }));
+
+function inventoryNumber(value){const n=Number(value);return Number.isFinite(n)?n:0}
+function inventoryFormat(value){return inventoryNumber(value).toLocaleString(undefined,{maximumFractionDigits:2})}
+async function loadInventoryData(){
+  const status=$("inventoryStatus"); status.textContent="Loading inventory history…";
+  try{
+    const response=await fetch(`${INVENTORY_DATA_URL}?_=${Date.now()}`,{cache:"no-store"});
+    if(!response.ok)throw new Error(response.status===404?"No inventory snapshots published yet.":`HTTP ${response.status}`);
+    const data=await response.json();
+    if(!Array.isArray(data.snapshots))throw new Error("Inventory data format is invalid.");
+    const snapshots=[...data.snapshots].sort((a,b)=>a.date.localeCompare(b.date));
+    const latest=snapshots.at(-1);
+    const labels=[["total","Total Inventory"],["books","Books"],["auxiliary","Auxiliary"],["packaging","Packaging"]];
+    $("inventoryKpis").innerHTML=labels.map(([key,label])=>`<div class="inventory-kpi"><small>${label}</small><strong>${latest?inventoryFormat(latest[key]):"—"}</strong></div>`).join("");
+    $("inventoryThead").innerHTML=`<tr><th>KPI / Metric</th>${snapshots.map(s=>`<th>${inventoryEscape(s.date)}</th>`).join("")}</tr>`;
+    $("inventoryTbody").innerHTML=labels.map(([key,label])=>`<tr><th>${label}</th>${snapshots.map(s=>`<td>${inventoryFormat(s[key])}</td>`).join("")}</tr>`).join("");
+    const stamp=data.updated_at?new Date(data.updated_at).toLocaleString():"unknown";
+    status.textContent=`${snapshots.length} daily snapshots • Last update: ${stamp}`;
+  }catch(err){
+    $("inventoryKpis").innerHTML=""; $("inventoryThead").innerHTML=""; $("inventoryTbody").innerHTML=`<tr><td colspan="20">${inventoryEscape(err.message)}</td></tr>`;
+    status.textContent="Inventory history unavailable";
+  }
+}
+$("inventoryRefreshButton").addEventListener("click",loadInventoryData);
 
 ["warehouse","channel","status","orderType","fromDate","toDate","globalMonthFilter"].forEach(id=>$(id).addEventListener("change",()=>{renderOrders();if($("slaTab").classList.contains("active-panel")){initSlaFilters();applySlaFilters()}}));
 ["slaWarehouse","slaChannel","slaStatus","slaFrom","slaTo"].forEach(id=>$(id).addEventListener("change",applySlaFilters));
