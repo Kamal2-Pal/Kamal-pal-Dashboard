@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 
 from selenium import webdriver
-from selenium.common.exceptions import NoSuchElementException, TimeoutException
+from selenium.common.exceptions import TimeoutException
 from selenium.webdriver.common.by import By
 from selenium.webdriver.support.ui import WebDriverWait
 
@@ -95,6 +95,7 @@ def login(driver):
 
 
 def open_inventory(driver):
+    print("Opening WMS > Inventory View", flush=True)
     switch_content_with(driver, "a[onclick*=inventoryViewBS]", timeout=45)
     menu_link = driver.find_element(By.CSS_SELECTOR, "a[onclick*=inventoryViewBS]")
     click(driver, menu_link)
@@ -103,33 +104,117 @@ def open_inventory(driver):
     switch_content_with(driver, "#searchInventorySKUBINButton", timeout=30)
     WebDriverWait(driver, 20).until(lambda d: d.find_element(By.ID, "searchInventorySKUBINButton").is_displayed())
     click(driver, driver.find_element(By.ID, "searchInventorySKUBINButton"))
+    print("Inventory search submitted; waiting for Export", flush=True)
     WebDriverWait(driver, 90).until(lambda d: d.find_element(By.ID, "exportInventorySKUBINButton").is_enabled())
     click(driver, driver.find_element(By.ID, "exportInventorySKUBINButton"))
-    print("Inventory SKU by Bin export requested")
+    print("Inventory SKU by Bin export requested", flush=True)
 
 
 def find_pending_frame(driver):
+    """Find Pending Report in any open window or nested frame.
+
+    Vinculum can render the report list inside more than one iframe. Leave the
+    driver switched into the matching frame so callers can inspect its grid.
+    """
+    def search_frame(depth=0):
+        try:
+            body = driver.find_element(By.TAG_NAME, "body").text.lower()
+            if "pending report" in body or "report names" in body or "report id" in body:
+                return True
+        except Exception:
+            pass
+        if depth >= 5:
+            return False
+        for frame in driver.find_elements(By.TAG_NAME, "iframe"):
+            try:
+                driver.switch_to.frame(frame)
+                if search_frame(depth + 1):
+                    return True
+                driver.switch_to.parent_frame()
+            except Exception:
+                try:
+                    driver.switch_to.parent_frame()
+                except Exception:
+                    driver.switch_to.default_content()
+        return False
+
     for handle in driver.window_handles:
         try:
             driver.switch_to.window(handle)
             driver.switch_to.default_content()
-            body = driver.find_element(By.TAG_NAME, "body").text.lower()
-            if "pending report" in body or "report names" in body:
+            if search_frame():
                 return True
-            if driver.find_elements(By.CSS_SELECTOR, "tr.jqgrow"):
-                return True
-            for frame in driver.find_elements(By.TAG_NAME, "iframe"):
-                try:
-                    driver.switch_to.default_content(); driver.switch_to.frame(frame)
-                    body = driver.find_element(By.TAG_NAME, "body").text.lower()
-                    if "pending report" in body or "report names" in body:
-                        return True
-                except Exception:
-                    continue
         except Exception:
             continue
     driver.switch_to.default_content()
     return False
+
+
+def open_pending_report(driver, timeout=45):
+    """Open Vinculum's Pending Report screen after requesting an export.
+
+    Some Vinculum screens open this automatically; others require the header
+    download/report icon. First look for an explicit route/action, then a
+    clearly labelled report/download control, and verify the report list before
+    continuing.
+    """
+    deadline = time.time() + timeout
+    clicked = False
+    while time.time() < deadline:
+        if find_pending_frame(driver):
+            print("Pending Report page detected", flush=True)
+            return
+        if not clicked:
+            for handle in driver.window_handles:
+                try:
+                    driver.switch_to.window(handle)
+                    driver.switch_to.default_content()
+                    candidates = driver.find_elements(
+                        By.CSS_SELECTOR,
+                        "a, button, [role='button'], label, img, i, span"
+                    )
+                    scored = []
+                    for element in candidates:
+                        try:
+                            if not element.is_displayed():
+                                continue
+                            # The inventory results grid also uses jqGrid rows
+                            # and a fa-download icon for Export. Never mistake
+                            # that control for Pending Report navigation.
+                            inside_data_grid = driver.execute_script(
+                                "return !!arguments[0].closest('tr, #exportInventorySKUBINButton');",
+                                element,
+                            )
+                            if inside_data_grid:
+                                continue
+                            meta = " ".join((element.get_attribute(name) or "") for name in (
+                                "href", "onclick", "title", "aria-label", "alt", "class"
+                            ))
+                            meta += " " + (element.text or "")
+                            meta = " ".join(meta.lower().split())
+                            score = 0
+                            if "pendingdisplay" in meta or "pending report" in meta or "pendingreport" in meta:
+                                score = 100
+                            elif "report" in meta and any(word in meta for word in ("download", "view", "status")):
+                                score = 80
+                            elif "download" in meta and ("fa-download" in meta or element.tag_name in {"a", "button", "img"}):
+                                score = 50
+                            if score:
+                                scored.append((score, element))
+                        except Exception:
+                            continue
+                    if scored:
+                        scored.sort(key=lambda item: item[0], reverse=True)
+                        click(driver, scored[0][1])
+                        clicked = True
+                        print("Clicked Vinculum report/download navigation; waiting for Pending Report", flush=True)
+                        break
+                except Exception:
+                    continue
+        time.sleep(2)
+    raise TimeoutException(
+        "Pending Report page was not found after export. The report navigation control may need a more specific selector."
+    )
 
 
 def find_report_row(driver):
@@ -143,6 +228,7 @@ def find_report_row(driver):
 
 
 def download_report(driver):
+    open_pending_report(driver)
     deadline = time.time() + REPORT_TIMEOUT
     while time.time() < deadline:
         if not find_pending_frame(driver):
@@ -175,7 +261,7 @@ def download_report(driver):
             driver.execute_script("if (typeof refreshGrid === 'function') refreshGrid();")
         except Exception:
             pass
-        print(f"Report status: {status or 'waiting'}; refreshing pending reports")
+        print(f"Report status: {status or 'waiting'}; refreshing pending reports", flush=True)
         time.sleep(10)
     raise TimeoutException("Vinculum report did not reach SUCCESS before timeout")
 
