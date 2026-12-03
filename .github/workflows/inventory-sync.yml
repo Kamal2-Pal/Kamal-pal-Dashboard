@@ -54,6 +54,6 @@ jobs:
 
       - name: Update Inventory KRA Google Sheet
         env:
-          INVENTORY_GSHEET_ID: ${{ secrets.INVENTORY_GSHEET_ID }}
-          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          INVENTORY_GSHEET_WEBAPP_URL: ${{ secrets.INVENTORY_GSHEET_WEBAPP_URL }}
+          INVENTORY_WEBHOOK_TOKEN: ${{ secrets.INVENTORY_WEBHOOK_TOKEN }}
         run: python publish_inventory_to_gsheet.py
