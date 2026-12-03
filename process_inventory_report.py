@@ -34,11 +34,16 @@ def number(value: object) -> float:
 def report_rows(path: Path):
     """Read the report by its file signature, not by the filename extension."""
     if zipfile.is_zipfile(path):
-        wb = load_workbook(path, read_only=True, data_only=True)
-        try:
-            yield from wb.active.iter_rows(values_only=True)
-        finally:
-            wb.close()
+        # Vinculum may save an Excel workbook using a .csv filename. Passing
+        # that path directly makes openpyxl reject it based on the suffix even
+        # though the file signature is a valid XLSX ZIP archive. A binary
+        # stream lets openpyxl validate the actual workbook contents instead.
+        with path.open("rb") as stream:
+            wb = load_workbook(stream, read_only=True, data_only=True)
+            try:
+                yield from wb.active.iter_rows(values_only=True)
+            finally:
+                wb.close()
         return
 
     signature = path.read_bytes()[:8]
