@@ -84,6 +84,50 @@ def read_headers(rows) -> tuple[int, dict[str, int]]:
     raise ValueError("Inventory report must contain SKU, Bin, and Total Qty headers.")
 
 
+def get_qty_and_bin(row, headers: dict[str, int], header_width: int, row_number: int):
+    """Read Total Qty/Bin, correcting extra CSV cells before a trailing quantity."""
+    qty_index = headers["total qty"]
+    bin_index = headers["bin"]
+    extra_cells = max(0, len(row) - header_width)
+
+    # Vinculum CSV sometimes leaves commas inside an unquoted text field. When
+    # Total Qty is the final header, it is safest to align from the row's end.
+    if extra_cells and qty_index == header_width - 1:
+        qty_parts = []
+        for value in reversed(row[-(extra_cells + 1):]):
+            try:
+                number(value)
+            except (TypeError, ValueError):
+                break
+            qty_parts.append(str(value).replace(",", "").strip())
+        if qty_parts:
+            qty = number("".join(reversed(qty_parts)))
+            qty_split_cells = len(qty_parts) - 1
+            bin_shift = max(0, extra_cells - qty_split_cells)
+            adjusted_bin_index = bin_index + bin_shift
+            if adjusted_bin_index >= len(row):
+                raise ValueError(f"CSV row {row_number}: could not align Bin column after extra cells")
+            bin_name = norm(row[adjusted_bin_index])
+            print(
+                f"CSV row {row_number}: aligned {extra_cells} extra cell(s); "
+                f"Bin column={adjusted_bin_index}, Total Qty={qty}",
+                flush=True,
+            )
+            return qty, bin_name
+
+    try:
+        qty_value = row[qty_index] if len(row) > qty_index else 0
+        qty = number(qty_value)
+    except (TypeError, ValueError) as exc:
+        value = row[qty_index] if len(row) > qty_index else "<missing>"
+        raise ValueError(
+            f"CSV row {row_number}: Total Qty cell is not numeric ({value!r}); "
+            f"headers map Total Qty to column {qty_index} and Bin to column {bin_index}."
+        ) from exc
+    bin_name = norm(row[bin_index]) if len(row) > bin_index else ""
+    return qty, bin_name
+
+
 def main() -> None:
     if not INPUT.is_file():
         raise FileNotFoundError(f"Inventory report not found: {INPUT}")
@@ -98,15 +142,23 @@ def main() -> None:
 
     rows = iter(report_rows(INPUT))
     header_row, headers = read_headers(rows)
+    header_width = max(headers.values()) + 1
+    print(
+        f"Report headers found on row {header_row}: "
+        f"SKU={headers['sku']}, Bin={headers['bin']}, Total Qty={headers['total qty']}; "
+        f"header width={header_width}",
+        flush=True,
+    )
     totals = defaultdict(float)
     seen_rows = 0
     unknown_skus: set[str] = set()
+    source_row_number = header_row
     for row in rows:
+        source_row_number += 1
         sku = str(row[headers["sku"]] or "").strip() if len(row) > headers["sku"] else ""
         if not sku:
             continue
-        qty = number(row[headers["total qty"]]) if len(row) > headers["total qty"] else 0.0
-        bin_name = norm(row[headers["bin"]]) if len(row) > headers["bin"] else ""
+        qty, bin_name = get_qty_and_bin(row, headers, header_width, source_row_number)
         category = categories.get(sku, "")
         if category in {"book", "books"}:
             bucket = "books"
