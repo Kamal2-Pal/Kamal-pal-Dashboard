@@ -2,8 +2,8 @@ name: Daily Vinculum Inventory Sync
 
 on:
   schedule:
-    # 09:00 India Standard Time (03:30 UTC), every day.
-    - cron: "30 3 * * *"
+    # 09:30 PM India Standard Time (16:00 UTC), every day.
+    - cron: "0 16 * * *"
 
 permissions:
   contents: write
