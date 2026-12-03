@@ -390,9 +390,11 @@ def download_report(driver):
                     active = glob.glob(str(DOWNLOAD_DIR / "*.crdownload"))
                     if new and not active:
                         path = max(new, key=os.path.getmtime)
-                        target = DOWNLOAD_DIR / "inventory-report.xlsx"
+                        suffix = Path(path).suffix.lower() or ".download"
+                        target = DOWNLOAD_DIR / f"inventory-report{suffix}"
                         if os.path.abspath(path) != str(target):
                             shutil.move(path, target)
+                        print(f"Vinculum report downloaded as {target.name} ({target.stat().st_size} bytes)", flush=True)
                         return target
                     time.sleep(1)
                 raise TimeoutException("Vinculum report download timed out after clicking its Download control")
