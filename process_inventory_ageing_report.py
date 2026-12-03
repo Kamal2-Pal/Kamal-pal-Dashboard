@@ -31,6 +31,11 @@ AGE_SOURCE_COLUMNS = {
     "aged_61_120": (11, 12),
     "aged_120_plus": tuple(range(13, 22)),
 }
+PIVOT_BUCKET_HEADERS = (
+    "0-30Days", "30-60Days", "60-90Days", "90-120Days",
+    "120-150Days", "150-180Days", "180-210Days", "210-240Days",
+    "240-270Days", "270-300Days", "300-330Days", "330-360Days", ">360Days",
+)
 
 
 def header_key(value: object) -> str:
@@ -38,11 +43,63 @@ def header_key(value: object) -> str:
     return re.sub(r"[^a-z0-9]+", "", norm(value))
 
 
+def pivot_header_key(value: object) -> str:
+    """Normalize pivot labels such as 'Sum of 0-30Days'."""
+    key = header_key(value)
+    return key[5:] if key.startswith("sumof") else key
+
+
+def process_pivot_sheet(rows, sheet_name: str):
+    """Read Vinculum's compact pivot export, whose bucket totals start in A."""
+    expected = tuple(pivot_header_key(value) for value in PIVOT_BUCKET_HEADERS)
+    preview: list[str] = []
+    rows = list(rows)
+
+    for header_index, row in enumerate(rows[:30]):
+        values = [str(value).strip() for value in row if value is not None and str(value).strip()]
+        if values and len(preview) < 10:
+            preview.append(f"row {header_index + 1}: " + " | ".join(values[:40]))
+
+        for start in range(max(1, len(row) - len(expected) + 1)):
+            actual = tuple(
+                pivot_header_key(row[start + offset])
+                if start + offset < len(row) else ""
+                for offset in range(len(expected))
+            )
+            if actual != expected:
+                continue
+
+            # The compact Vinculum pivot puts its totals directly below the
+            # header row (for this supplied report: headers row 3, values row 4).
+            for data_index in range(header_index + 1, min(header_index + 4, len(rows))):
+                data_row = rows[data_index]
+                values = [
+                    data_row[start + offset]
+                    if start + offset < len(data_row) else None
+                    for offset in range(len(expected))
+                ]
+                try:
+                    bucket_totals = [number(value) for value in values]
+                except (TypeError, ValueError):
+                    continue
+
+                totals = {
+                    "aged_0_30": bucket_totals[0],
+                    "aged_31_60": bucket_totals[1],
+                    "aged_61_120": bucket_totals[2] + bucket_totals[3],
+                    "aged_120_plus": sum(bucket_totals[4:]),
+                }
+                return (totals, 1, sheet_name), preview
+
+    return None, preview
+
+
 def process_sheet(rows, sheet_name: str):
     """Find the J:V header row and aggregate ageing columns on one worksheet."""
     expected = tuple(header_key(value) for value in EXPECTED_AGE_HEADERS)
     preview: list[str] = []
     header_row = None
+    rows = list(rows)
 
     for row_number, row in enumerate(rows, 1):
         values = [str(value).strip() for value in row if value is not None and str(value).strip()]
@@ -100,9 +157,15 @@ def main() -> None:
             workbook = load_workbook(stream, read_only=True, data_only=True)
             try:
                 for worksheet in workbook.worksheets:
-                    candidate, preview = process_sheet(
-                        worksheet.iter_rows(values_only=True), worksheet.title
-                    )
+                    # Some Vinculum XLSX exports declare a used range like A1:A1
+                    # even though the XML contains columns J:V. In read-only
+                    # mode openpyxl trusts that dimension and exposes only A.
+                    # Reset it so iteration scans the actual worksheet cells.
+                    worksheet.reset_dimensions()
+                    rows = list(worksheet.iter_rows(values_only=True))
+                    candidate, preview = process_pivot_sheet(rows, worksheet.title)
+                    if candidate is None:
+                        candidate, preview = process_sheet(rows, worksheet.title)
                     previews.append(
                         f"Sheet {worksheet.title!r}: "
                         + ("\n".join(preview) if preview else "<no non-empty rows>")
@@ -113,7 +176,9 @@ def main() -> None:
             finally:
                 workbook.close()
     else:
-        candidate, preview = process_sheet(report_rows(INPUT), "CSV")
+        candidate, preview = process_pivot_sheet(report_rows(INPUT), "CSV")
+        if candidate is None:
+            candidate, preview = process_sheet(report_rows(INPUT), "CSV")
         previews.append("CSV: " + ("\n".join(preview) if preview else "<no non-empty rows>"))
         result = candidate
 
