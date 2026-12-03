@@ -1,4 +1,4 @@
-"""Download and process the daily Vinculum Inventory SKU by Bin report."""
+"""Download and process the daily Vinculum inventory and ageing reports."""
 from __future__ import annotations
 
 import glob
@@ -110,6 +110,23 @@ def open_inventory(driver):
     print("Inventory SKU by Bin export requested", flush=True)
 
 
+def open_inventory_ageing(driver):
+    """Search and export the Inventory Ageing report using its Vinculum controls."""
+    print("Opening Reports > Inventory > Inventory Ageing", flush=True)
+    switch_content_with(driver, "a[onclick*=displayInventoryAgeingBS]", timeout=45)
+    click(driver, driver.find_element(By.CSS_SELECTOR, "a[onclick*=displayInventoryAgeingBS]"))
+    switch_content_with(driver, "#SearchBtn", timeout=45)
+    WebDriverWait(driver, 30).until(lambda d: d.find_element(By.ID, "SearchBtn").is_displayed())
+    click(driver, driver.find_element(By.ID, "SearchBtn"))
+    print("Inventory Ageing search submitted; waiting for Export", flush=True)
+    WebDriverWait(driver, 90).until(
+        lambda d: d.find_element(By.ID, "btnExportButtonID").is_displayed()
+        and d.find_element(By.ID, "btnExportButtonID").is_enabled()
+    )
+    click(driver, driver.find_element(By.ID, "btnExportButtonID"))
+    print("Inventory Ageing export requested", flush=True)
+
+
 def find_pending_frame(driver):
     """Find Pending Report in any open window or nested frame.
 
@@ -190,7 +207,7 @@ def open_pending_report(driver, timeout=45):
                             # and a fa-download icon for Export. Never mistake
                             # that control for Pending Report navigation.
                             inside_data_grid = driver.execute_script(
-                                "return !!arguments[0].closest('tr, #exportInventorySKUBINButton');",
+                                "return !!arguments[0].closest('tr, #exportInventorySKUBINButton, #btnExportButtonID');",
                                 element,
                             )
                             if inside_data_grid:
@@ -225,8 +242,8 @@ def open_pending_report(driver, timeout=45):
     )
 
 
-def find_report_row(driver):
-    """Find the matching report row in any Vinculum window/frame."""
+def find_report_row(driver, report_terms):
+    """Find a report row by its visible report-name text in any window/frame."""
     selectors = "tr.jqgrow, tr[role='row'], table.table-bordered tbody tr, table tbody tr"
 
     def search_frame(depth=0):
@@ -239,7 +256,7 @@ def find_report_row(driver):
                     normalized = "".join(
                         ch for ch in " ".join(cells).lower() if ch.isalnum()
                     )
-                    if "invviewbyskubin" not in normalized:
+                    if not any(term in normalized for term in report_terms):
                         continue
                     status = next(
                         (cell.upper() for cell in cells
@@ -345,7 +362,7 @@ def refresh_pending_reports(driver):
     raise RuntimeError("Pending Report opened, but its visible Refresh control was not found")
 
 
-def download_report(driver):
+def download_report(driver, report_label, report_terms, filename):
     open_pending_report(driver)
     deadline = time.time() + REPORT_TIMEOUT
     while time.time() < deadline:
@@ -355,9 +372,9 @@ def download_report(driver):
         if not find_pending_frame(driver):
             print("Pending Report frame not found; retrying navigation", flush=True)
             time.sleep(2); continue
-        row, status = find_report_row(driver)
+        row, status = find_report_row(driver, report_terms)
         if row:
-            print(f"Inventory SKU by Bin report row: {' '.join(row.text.split())}", flush=True)
+            print(f"{report_label} report row: {' '.join(row.text.split())}", flush=True)
             download = row.find_elements(By.CSS_SELECTOR, "img[src*='DownloadData'],img[title*='Download'],img[alt*='Download']")
             if download:
                 image = download[0]
@@ -379,8 +396,8 @@ def download_report(driver):
             download = [element for element in download if element.is_displayed()]
             if status == "SUCCESS":
                 print("Report status is SUCCESS; checking its Download control", flush=True)
-            if download:
-                print("Download control appeared for Inventory SKU by Bin; clicking it", flush=True)
+            if status == "SUCCESS" and download:
+                print(f"Download control appeared for {report_label}; clicking it", flush=True)
                 before = set(glob.glob(str(DOWNLOAD_DIR / "*")))
                 click(driver, download[0])
                 end = time.time() + 180
@@ -391,15 +408,15 @@ def download_report(driver):
                     if new and not active:
                         path = max(new, key=os.path.getmtime)
                         suffix = Path(path).suffix.lower() or ".download"
-                        target = DOWNLOAD_DIR / f"inventory-report{suffix}"
+                        target = DOWNLOAD_DIR / f"{filename}{suffix}"
                         if os.path.abspath(path) != str(target):
                             shutil.move(path, target)
                         print(f"Vinculum report downloaded as {target.name} ({target.stat().st_size} bytes)", flush=True)
                         return target
                     time.sleep(1)
-                raise TimeoutException("Vinculum report download timed out after clicking its Download control")
+                raise TimeoutException(f"Vinculum {report_label} download timed out after clicking its Download control")
             if status in {"ERROR", "FAILED"}:
-                raise RuntimeError(f"Vinculum Inventory SKU by Bin report returned {status}")
+                raise RuntimeError(f"Vinculum {report_label} report returned {status}")
         else:
             visible_rows = []
             for candidate in driver.find_elements(
@@ -413,12 +430,12 @@ def download_report(driver):
                 except Exception:
                     pass
             print(
-                "Inventory SKU by Bin row not found in Pending Report; visible rows: "
+                f"{report_label} row not found in Pending Report; visible rows: "
                 + (" | ".join(visible_rows) if visible_rows else "<none>"),
                 flush=True,
             )
         time.sleep(5)
-    raise TimeoutException("Vinculum report did not reach SUCCESS before timeout")
+    raise TimeoutException(f"Vinculum {report_label} report did not reach SUCCESS before timeout")
 
 
 def main():
@@ -435,11 +452,28 @@ def main():
         driver.execute_cdp_cmd("Page.setDownloadBehavior", {"behavior": "allow", "downloadPath": str(DOWNLOAD_DIR)})
         login(driver)
         open_inventory(driver)
-        report = download_report(driver)
+        report = download_report(
+            driver,
+            "Inventory SKU by Bin",
+            ("invviewbyskubin",),
+            "inventory-report",
+        )
         os.environ["INVENTORY_REPORT_FILE"] = str(report)
         import process_inventory_report
         process_inventory_report.INPUT = report
         process_inventory_report.main()
+
+        open_inventory_ageing(driver)
+        ageing_report = download_report(
+            driver,
+            "Inventory Ageing",
+            ("inventoryageing", "inventoryaging", "invageing", "invaging"),
+            "inventory-ageing-report",
+        )
+        os.environ["INVENTORY_AGEING_REPORT_FILE"] = str(ageing_report)
+        import process_inventory_ageing_report
+        process_inventory_ageing_report.INPUT = ageing_report
+        process_inventory_ageing_report.main()
     finally:
         driver.quit()
 
