@@ -1,5 +1,5 @@
 {
-  "updated_at": "2026-12-03T08:15:24+05:30",
+  "updated_at": "2026-12-03T05:36:58+00:00",
   "source": "Vinculum Inventory SKU by Bin",
   "snapshots": [
     {
@@ -10,6 +10,15 @@
       "packaging": 2094630.0,
       "source_rows": 25139,
       "unmatched_sku_count": 1208
+    },
+    {
+      "date": "2026-12-03",
+      "total": 10138738.0,
+      "books": 6262213.0,
+      "auxiliary": 1778395.0,
+      "packaging": 2098130.0,
+      "source_rows": 25041,
+      "unmatched_sku_count": 1207
     }
   ]
 }
