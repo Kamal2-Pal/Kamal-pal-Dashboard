@@ -95,9 +95,9 @@ def login(driver):
 
 
 def open_inventory(driver):
-    driver.switch_to.default_content()
-    # Exact application function observed in the supplied DOM screenshot.
-    driver.execute_script('openScreen("Inventory View", "inventoryViewBS", "fa fa-arrow-circle-right");')
+    switch_content_with(driver, "a[onclick*=inventoryViewBS]", timeout=45)
+    menu_link = driver.find_element(By.CSS_SELECTOR, "a[onclick*=inventoryViewBS]")
+    click(driver, menu_link)
     switch_content_with(driver, "#bySkuBinLabel", timeout=45)
     click(driver, driver.find_element(By.ID, "bySkuBinLabel"))
     switch_content_with(driver, "#searchInventorySKUBINButton", timeout=30)
@@ -205,3 +205,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+
