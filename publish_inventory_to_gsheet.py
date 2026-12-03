@@ -52,7 +52,7 @@ def main() -> None:
         f"Total={result.get('total')}, Books={result.get('books')}, "
         f"Auxiliary={result.get('auxiliary')}, Packaging={result.get('packaging')}, "
         f"Aged 0-30={result.get('aged_0_30')}, Aged 31-60={result.get('aged_31_60')}, "
-        f"Aged 61-120={result.get('aged_61_120')}, Aged 120+={result.get('aged_120_plus')}"
+        f"Aged 61-120={result.get('aged_61_120')}"
     )
 
 
