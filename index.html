@@ -173,10 +173,10 @@ th{background:#f7f9fb;position:sticky;top:0;z-index:1}
 <section id="inventoryTab" class="tab-panel">
   <section class="table-card">
     <div class="inventory-actions"><div><div class="section-title" style="margin:0 0 5px">Inventory Report</div><div class="inventory-status" id="inventoryStatus">Daily Vinculum inventory snapshots</div></div><button id="inventoryRefreshButton" type="button">↻ Refresh Inventory</button></div>
-    <div class="note">Inventory SKU by Bin report • Books are matched using the SKU Master category; NGP* and PAC.P9 bins are Packaging; remaining stock is Auxiliary.</div>
+    <div class="note">Inventory SKU by Bin report • Books are matched using the SKU Master category; NGP* and PAC.P9 bins are Packaging; remaining stock is Auxiliary. Ageing totals come from the Vinculum Inventory Ageing report.</div>
   </section>
   <div class="inventory-kpis" id="inventoryKpis"></div>
-  <section class="table-card"><div class="section-title">Daily Inventory History</div><div class="note">Quantities are summed from Vinculum’s Total Qty column. Each date is replaced on successful same-day refresh.</div><div class="table-wrap"><table class="inventory-table"><thead id="inventoryThead"></thead><tbody id="inventoryTbody"></tbody></table></div></section>
+  <section class="table-card"><div class="section-title">Daily Inventory History</div><div class="note">Inventory SKU by Bin metrics use Total Qty; ageing metrics sum their report bucket columns. Each date is replaced on successful same-day refresh.</div><div class="table-wrap"><table class="inventory-table"><thead id="inventoryThead"></thead><tbody id="inventoryTbody"></tbody></table></div></section>
 </section>
 </main>
 
@@ -635,10 +635,11 @@ async function loadInventoryData(){
     if(!Array.isArray(data.snapshots))throw new Error("Inventory data format is invalid.");
     const snapshots=[...data.snapshots].sort((a,b)=>a.date.localeCompare(b.date));
     const latest=snapshots.at(-1);
-    const labels=[["total","Total Inventory"],["books","Books"],["auxiliary","Auxiliary"],["packaging","Packaging"]];
-    $("inventoryKpis").innerHTML=labels.map(([key,label])=>`<div class="inventory-kpi"><small>${label}</small><strong>${latest?inventoryFormat(latest[key]):"—"}</strong></div>`).join("");
+    const labels=[["total","Total Inventory"],["books","Books"],["auxiliary","Auxiliary"],["packaging","Packaging"],["aged_0_30","0 - 30 days - Aged"],["aged_31_60","31 - 60 days - Aged"],["aged_61_120","61 - 120 days - Aged"],["aged_120_plus","120+ days - Aged"]];
+    const metricValue=(snapshot,key)=>snapshot && snapshot[key] != null ? inventoryFormat(snapshot[key]) : "—";
+    $("inventoryKpis").innerHTML=labels.map(([key,label])=>`<div class="inventory-kpi"><small>${label}</small><strong>${metricValue(latest,key)}</strong></div>`).join("");
     $("inventoryThead").innerHTML=`<tr><th>KPI / Metric</th>${snapshots.map(s=>`<th>${inventoryEscape(s.date)}</th>`).join("")}</tr>`;
-    $("inventoryTbody").innerHTML=labels.map(([key,label])=>`<tr><th>${label}</th>${snapshots.map(s=>`<td>${inventoryFormat(s[key])}</td>`).join("")}</tr>`).join("");
+    $("inventoryTbody").innerHTML=labels.map(([key,label])=>`<tr><th>${label}</th>${snapshots.map(s=>`<td>${metricValue(s,key)}</td>`).join("")}</tr>`).join("");
     const stamp=data.updated_at?new Date(data.updated_at).toLocaleString():"unknown";
     status.textContent=`${snapshots.length} daily snapshots • Last update: ${stamp}`;
   }catch(err){
