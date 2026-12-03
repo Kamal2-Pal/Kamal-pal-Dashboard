@@ -122,7 +122,8 @@ def process_sheet(rows, sheet_name: str):
 
     totals = {metric: 0.0 for metric in AGE_SOURCE_COLUMNS}
     source_rows = 0
-    for row_number, row in enumerate(rows, header_row + 1):
+    # Header rows are 1-based; slice past the header before numbering data rows.
+    for row_number, row in enumerate(rows[header_row:], header_row + 1):
         source_values = [row[index] if len(row) > index else None for index in range(9, 22)]
         if all(value is None or str(value).strip() == "" for value in source_values):
             continue
@@ -163,9 +164,12 @@ def main() -> None:
                     # Reset it so iteration scans the actual worksheet cells.
                     worksheet.reset_dimensions()
                     rows = list(worksheet.iter_rows(values_only=True))
-                    candidate, preview = process_pivot_sheet(rows, worksheet.title)
+                    # Prefer the fetched raw inventory rows (J:V). The workbook
+                    # may also include a pivot summary sheet; use that only as
+                    # a fallback when no detailed sheet is present.
+                    candidate, preview = process_sheet(rows, worksheet.title)
                     if candidate is None:
-                        candidate, preview = process_sheet(rows, worksheet.title)
+                        candidate, preview = process_pivot_sheet(rows, worksheet.title)
                     previews.append(
                         f"Sheet {worksheet.title!r}: "
                         + ("\n".join(preview) if preview else "<no non-empty rows>")
