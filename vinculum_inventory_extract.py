@@ -218,13 +218,56 @@ def open_pending_report(driver, timeout=45):
 
 
 def find_report_row(driver):
-    for row in driver.find_elements(By.CSS_SELECTOR, "tr.jqgrow"):
-        text = " ".join(row.text.lower().split())
-        if "invviewbyskubin" in text or "inv view by sku bin" in text:
-            cells = [c.text.strip().upper() for c in row.find_elements(By.TAG_NAME, "td")]
-            status = next((x for x in cells if x in {"SUCCESS", "PENDING", "WIP", "ERROR", "FAILED"}), "")
+    """Return the Inventory SKU by Bin row and its status from Pending Report."""
+    for row in driver.find_elements(By.CSS_SELECTOR, "tr.jqgrow, tr[role='row']"):
+        try:
+            cells = [" ".join(c.text.split()) for c in row.find_elements(By.TAG_NAME, "td")]
+            if not cells:
+                continue
+            normalized = "".join("".join(ch for ch in cell.lower() if ch.isalnum()) for cell in cells)
+            if "invviewbyskubin" not in normalized:
+                continue
+            status = next(
+                (cell.upper() for cell in cells
+                 if cell.strip().upper() in {"SUCCESS", "PENDING", "WIP", "ERROR", "FAILED"}),
+                "",
+            )
             return row, status
+        except Exception:
+            continue
     return None, ""
+
+
+def refresh_pending_reports(driver):
+    """Refresh the pending-report grid and fail loudly if no refresh control exists."""
+    try:
+        if driver.execute_script("return typeof refreshGrid === 'function'"):
+            driver.execute_script("refreshGrid();")
+            print("Pending Report grid refreshed via refreshGrid()", flush=True)
+            return
+    except Exception as exc:
+        print(f"refreshGrid() was unavailable: {exc.__class__.__name__}", flush=True)
+
+    selectors = (
+        "a[onclick*='refreshGrid']",
+        "[onclick*='refreshGrid']",
+        "#refreshBtn",
+        "a[title='Refresh']",
+        "button[title='Refresh']",
+        "img[src*='cm_refresh']",
+    )
+    for selector in selectors:
+        for element in driver.find_elements(By.CSS_SELECTOR, selector):
+            try:
+                if element.is_displayed() and element.is_enabled():
+                    click(driver, element)
+                    print(f"Pending Report grid refreshed using {selector}", flush=True)
+                    return
+            except Exception:
+                continue
+    raise RuntimeError(
+        "Pending Report is open, but no working refreshGrid() function or visible Refresh control was found"
+    )
 
 
 def download_report(driver):
@@ -232,9 +275,11 @@ def download_report(driver):
     deadline = time.time() + REPORT_TIMEOUT
     while time.time() < deadline:
         if not find_pending_frame(driver):
+            print("Pending Report frame not found; retrying navigation", flush=True)
             time.sleep(2); continue
         row, status = find_report_row(driver)
         if row and status == "SUCCESS":
+            print(f"Inventory SKU by Bin report is SUCCESS: {' '.join(row.text.split())}", flush=True)
             download = row.find_elements(By.CSS_SELECTOR, "img[src*='DownloadData'],img[title*='Download'],img[alt*='Download']")
             if not download:
                 download = row.find_elements(By.CSS_SELECTOR, "a,button")
@@ -257,11 +302,23 @@ def download_report(driver):
             raise TimeoutException("Vinculum report download timed out")
         if status in {"ERROR", "FAILED"}:
             raise RuntimeError(f"Vinculum Inventory SKU by Bin report returned {status}")
-        try:
-            driver.execute_script("if (typeof refreshGrid === 'function') refreshGrid();")
-        except Exception:
-            pass
-        print(f"Report status: {status or 'waiting'}; refreshing pending reports", flush=True)
+        if row:
+            print(f"Inventory SKU by Bin row found, current status={status or 'unreadable'}: {' '.join(row.text.split())}", flush=True)
+        else:
+            visible_rows = []
+            for candidate in driver.find_elements(By.CSS_SELECTOR, "tr.jqgrow, tr[role='row']")[:5]:
+                try:
+                    text = " ".join(candidate.text.split())
+                    if text:
+                        visible_rows.append(text)
+                except Exception:
+                    pass
+            print(
+                "Inventory SKU by Bin row not found in Pending Report; visible rows: "
+                + (" | ".join(visible_rows) if visible_rows else "<none>"),
+                flush=True,
+            )
+        refresh_pending_reports(driver)
         time.sleep(10)
     raise TimeoutException("Vinculum report did not reach SUCCESS before timeout")
 
