@@ -200,7 +200,7 @@ def main() -> None:
     snapshots.append(snap)
     snapshots.sort(key=lambda s: s["date"])
     data = {"updated_at": datetime.now().astimezone().isoformat(timespec="seconds"),
-            "source": "Vinculum Inventory SKU by Bin", "snapshots": snapshots[-400:]}
+            "source": "Vinculum Inventory SKU by Bin + Inventory Ageing", "snapshots": snapshots[-400:]}
     OUTPUT.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(prefix="inventory-data-", suffix=".json", dir=OUTPUT.parent)
     try:
