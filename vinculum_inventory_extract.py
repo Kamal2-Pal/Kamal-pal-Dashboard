@@ -119,13 +119,21 @@ def find_pending_frame(driver):
     def search_frame(depth=0):
         try:
             body = driver.find_element(By.TAG_NAME, "body").text.lower()
-            if "pending report" in body or "report names" in body or "report id" in body:
+            refresh_controls = driver.find_elements(
+                By.CSS_SELECTOR,
+                "a[onclick*='refreshGrid'], [onclick*='refreshGrid'], img[src*='cm_refresh']",
+            )
+            if "pending report" in body or ("report names" in body and refresh_controls):
                 return True
         except Exception:
             pass
-        if depth >= 5:
+        if depth >= 6:
             return False
-        for frame in driver.find_elements(By.TAG_NAME, "iframe"):
+        try:
+            frames = driver.find_elements(By.TAG_NAME, "iframe")
+        except Exception:
+            frames = []
+        for frame in frames:
             try:
                 driver.switch_to.frame(frame)
                 if search_frame(depth + 1):
@@ -218,95 +226,184 @@ def open_pending_report(driver, timeout=45):
 
 
 def find_report_row(driver):
-    """Return the Inventory SKU by Bin row and its status from Pending Report."""
-    for row in driver.find_elements(By.CSS_SELECTOR, "tr.jqgrow, tr[role='row']"):
+    """Find the matching report row in any Vinculum window/frame."""
+    selectors = "tr.jqgrow, tr[role='row'], table.table-bordered tbody tr, table tbody tr"
+
+    def search_frame(depth=0):
         try:
-            cells = [" ".join(c.text.split()) for c in row.find_elements(By.TAG_NAME, "td")]
-            if not cells:
-                continue
-            normalized = "".join("".join(ch for ch in cell.lower() if ch.isalnum()) for cell in cells)
-            if "invviewbyskubin" not in normalized:
-                continue
-            status = next(
-                (cell.upper() for cell in cells
-                 if cell.strip().upper() in {"SUCCESS", "PENDING", "WIP", "ERROR", "FAILED"}),
-                "",
-            )
-            return row, status
+            for row in driver.find_elements(By.CSS_SELECTOR, selectors):
+                try:
+                    cells = [" ".join(c.text.split()) for c in row.find_elements(By.TAG_NAME, "td")]
+                    if not cells:
+                        continue
+                    normalized = "".join(
+                        ch for ch in " ".join(cells).lower() if ch.isalnum()
+                    )
+                    if "invviewbyskubin" not in normalized:
+                        continue
+                    status = next(
+                        (cell.upper() for cell in cells
+                         if cell.strip().upper() in {"SUCCESS", "PENDING", "WIP", "ERROR", "FAILED"}),
+                        "",
+                    )
+                    return row, status
+                except Exception:
+                    continue
+        except Exception:
+            pass
+        if depth >= 6:
+            return None, ""
+        try:
+            frames = driver.find_elements(By.TAG_NAME, "iframe")
+        except Exception:
+            frames = []
+        for frame in frames:
+            try:
+                driver.switch_to.frame(frame)
+                found = search_frame(depth + 1)
+                if found[0]:
+                    return found
+                driver.switch_to.parent_frame()
+            except Exception:
+                try:
+                    driver.switch_to.parent_frame()
+                except Exception:
+                    driver.switch_to.default_content()
+        return None, ""
+
+    for handle in driver.window_handles:
+        try:
+            driver.switch_to.window(handle)
+            driver.switch_to.default_content()
+            found = search_frame()
+            if found[0]:
+                return found
         except Exception:
             continue
+    driver.switch_to.default_content()
     return None, ""
 
 
 def refresh_pending_reports(driver):
-    """Refresh the pending-report grid and fail loudly if no refresh control exists."""
-    try:
-        if driver.execute_script("return typeof refreshGrid === 'function'"):
-            driver.execute_script("refreshGrid();")
-            print("Pending Report grid refreshed via refreshGrid()", flush=True)
-            return
-    except Exception as exc:
-        print(f"refreshGrid() was unavailable: {exc.__class__.__name__}", flush=True)
-
+    """Click Vinculum's visible refresh control, searching all windows/frames."""
     selectors = (
         "a[onclick*='refreshGrid']",
-        "[onclick*='refreshGrid']",
+        "button[onclick*='refreshGrid']",
+        "[role='button'][onclick*='refreshGrid']",
         "#refreshBtn",
+        "img[src*='cm_refresh']",
         "a[title='Refresh']",
         "button[title='Refresh']",
-        "img[src*='cm_refresh']",
     )
-    for selector in selectors:
-        for element in driver.find_elements(By.CSS_SELECTOR, selector):
+
+    def search_and_click(depth=0):
+        for selector in selectors:
             try:
-                if element.is_displayed() and element.is_enabled():
-                    click(driver, element)
-                    print(f"Pending Report grid refreshed using {selector}", flush=True)
-                    return
+                for element in driver.find_elements(By.CSS_SELECTOR, selector):
+                    if not element.is_displayed():
+                        continue
+                    target = element
+                    if element.tag_name.lower() == "img":
+                        try:
+                            parent = element.find_element(By.XPATH, "./ancestor::a[1]")
+                            if parent.is_displayed():
+                                target = parent
+                        except Exception:
+                            pass
+                    click(driver, target)
+                    print(f"Clicked Pending Report Refresh control ({selector})", flush=True)
+                    return True
             except Exception:
                 continue
-    raise RuntimeError(
-        "Pending Report is open, but no working refreshGrid() function or visible Refresh control was found"
-    )
+        if depth >= 6:
+            return False
+        try:
+            frames = driver.find_elements(By.TAG_NAME, "iframe")
+        except Exception:
+            frames = []
+        for frame in frames:
+            try:
+                driver.switch_to.frame(frame)
+                if search_and_click(depth + 1):
+                    return True
+                driver.switch_to.parent_frame()
+            except Exception:
+                try:
+                    driver.switch_to.parent_frame()
+                except Exception:
+                    driver.switch_to.default_content()
+        return False
+
+    for handle in driver.window_handles:
+        try:
+            driver.switch_to.window(handle)
+            driver.switch_to.default_content()
+            if search_and_click():
+                return
+        except Exception:
+            continue
+    raise RuntimeError("Pending Report opened, but its visible Refresh control was not found")
 
 
 def download_report(driver):
     open_pending_report(driver)
     deadline = time.time() + REPORT_TIMEOUT
     while time.time() < deadline:
+        # The user flow is: press Refresh, then look for the row's Download icon.
+        refresh_pending_reports(driver)
+        time.sleep(3)
         if not find_pending_frame(driver):
             print("Pending Report frame not found; retrying navigation", flush=True)
             time.sleep(2); continue
         row, status = find_report_row(driver)
-        if row and status == "SUCCESS":
-            print(f"Inventory SKU by Bin report is SUCCESS: {' '.join(row.text.split())}", flush=True)
-            download = row.find_elements(By.CSS_SELECTOR, "img[src*='DownloadData'],img[title*='Download'],img[alt*='Download']")
-            if not download:
-                download = row.find_elements(By.CSS_SELECTOR, "a,button")
-            before = set(glob.glob(str(DOWNLOAD_DIR / "*")))
-            if not download:
-                raise RuntimeError("SUCCESS report row has no download control")
-            click(driver, download[0])
-            end = time.time() + 180
-            while time.time() < end:
-                new = [p for p in set(glob.glob(str(DOWNLOAD_DIR / "*"))) - before
-                       if not p.endswith((".crdownload", ".tmp")) and os.path.isfile(p)]
-                active = glob.glob(str(DOWNLOAD_DIR / "*.crdownload"))
-                if new and not active:
-                    path = max(new, key=os.path.getmtime)
-                    target = DOWNLOAD_DIR / "inventory-report.xlsx"
-                    if os.path.abspath(path) != str(target):
-                        shutil.move(path, target)
-                    return target
-                time.sleep(1)
-            raise TimeoutException("Vinculum report download timed out")
-        if status in {"ERROR", "FAILED"}:
-            raise RuntimeError(f"Vinculum Inventory SKU by Bin report returned {status}")
         if row:
-            print(f"Inventory SKU by Bin row found, current status={status or 'unreadable'}: {' '.join(row.text.split())}", flush=True)
+            print(f"Inventory SKU by Bin report row: {' '.join(row.text.split())}", flush=True)
+            download = row.find_elements(By.CSS_SELECTOR, "img[src*='DownloadData'],img[title*='Download'],img[alt*='Download']")
+            if download:
+                image = download[0]
+                for ancestor_tag in ("a", "label", "button"):
+                    try:
+                        parent = image.find_element(By.XPATH, f"./ancestor::{ancestor_tag}[1]")
+                        if parent.get_attribute("href") or parent.get_attribute("onclick"):
+                            download = [parent]
+                            break
+                    except Exception:
+                        continue
+            if not download:
+                download = row.find_elements(
+                    By.CSS_SELECTOR,
+                    "a[title*='Download'],button[title*='Download'],"
+                    "a[onclick*='download'],button[onclick*='download'],"
+                    "label[href*='javascript:loadReport'],label[href*='javascript:download']",
+                )
+            download = [element for element in download if element.is_displayed()]
+            if status == "SUCCESS":
+                print("Report status is SUCCESS; checking its Download control", flush=True)
+            if download:
+                print("Download control appeared for Inventory SKU by Bin; clicking it", flush=True)
+                before = set(glob.glob(str(DOWNLOAD_DIR / "*")))
+                click(driver, download[0])
+                end = time.time() + 180
+                while time.time() < end:
+                    new = [p for p in set(glob.glob(str(DOWNLOAD_DIR / "*"))) - before
+                           if not p.endswith((".crdownload", ".tmp")) and os.path.isfile(p)]
+                    active = glob.glob(str(DOWNLOAD_DIR / "*.crdownload"))
+                    if new and not active:
+                        path = max(new, key=os.path.getmtime)
+                        target = DOWNLOAD_DIR / "inventory-report.xlsx"
+                        if os.path.abspath(path) != str(target):
+                            shutil.move(path, target)
+                        return target
+                    time.sleep(1)
+                raise TimeoutException("Vinculum report download timed out after clicking its Download control")
+            if status in {"ERROR", "FAILED"}:
+                raise RuntimeError(f"Vinculum Inventory SKU by Bin report returned {status}")
         else:
             visible_rows = []
-            for candidate in driver.find_elements(By.CSS_SELECTOR, "tr.jqgrow, tr[role='row']")[:5]:
+            for candidate in driver.find_elements(
+                By.CSS_SELECTOR,
+                "tr.jqgrow, tr[role='row'], table.table-bordered tbody tr, table tbody tr",
+            )[:5]:
                 try:
                     text = " ".join(candidate.text.split())
                     if text:
@@ -318,8 +415,7 @@ def download_report(driver):
                 + (" | ".join(visible_rows) if visible_rows else "<none>"),
                 flush=True,
             )
-        refresh_pending_reports(driver)
-        time.sleep(10)
+        time.sleep(5)
     raise TimeoutException("Vinculum report did not reach SUCCESS before timeout")
 
 
