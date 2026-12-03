@@ -5,8 +5,11 @@ import json
 import os
 import re
 import tempfile
+import zipfile
 from datetime import datetime
 from pathlib import Path
+
+from openpyxl import load_workbook
 
 from process_inventory_report import norm, number, report_rows
 
@@ -35,14 +38,11 @@ def header_key(value: object) -> str:
     return re.sub(r"[^a-z0-9]+", "", norm(value))
 
 
-def main() -> None:
-    if not INPUT.is_file():
-        raise FileNotFoundError(f"Inventory Ageing report not found: {INPUT}")
-
-    rows = iter(report_rows(INPUT))
+def process_sheet(rows, sheet_name: str):
+    """Find the J:V header row and aggregate ageing columns on one worksheet."""
     expected = tuple(header_key(value) for value in EXPECTED_AGE_HEADERS)
-    header_row = None
     preview: list[str] = []
+    header_row = None
 
     for row_number, row in enumerate(rows, 1):
         values = [str(value).strip() for value in row if value is not None and str(value).strip()]
@@ -61,12 +61,7 @@ def main() -> None:
             break
 
     if header_row is None:
-        found = "\n".join(preview) if preview else "<no non-empty rows found>"
-        raise ValueError(
-            "Inventory Ageing report headers do not match the expected J:V layout. "
-            "Expected J:V: " + ", ".join(EXPECTED_AGE_HEADERS) +
-            "\nReport preview:\n" + found
-        )
+        return None, preview
 
     totals = {metric: 0.0 for metric in AGE_SOURCE_COLUMNS}
     source_rows = 0
@@ -83,13 +78,59 @@ def main() -> None:
                 except (TypeError, ValueError) as exc:
                     excel_column = column + 1
                     raise ValueError(
-                        f"Inventory Ageing row {row_number}: column {excel_column} "
-                        f"contains a non-numeric quantity ({value!r})."
+                        f"Inventory Ageing sheet {sheet_name!r}, row {row_number}: "
+                        f"column {excel_column} contains a non-numeric quantity ({value!r})."
                     ) from exc
         source_rows += 1
 
+    return (totals, source_rows, sheet_name), preview
+
+
+def main() -> None:
+    if not INPUT.is_file():
+        raise FileNotFoundError(f"Inventory Ageing report not found: {INPUT}")
+
+    result = None
+    previews: list[str] = []
+
+    # Vinculum often downloads an Excel workbook with a .csv filename. Scan
+    # every sheet because the active worksheet may only contain a title/filter.
+    if zipfile.is_zipfile(INPUT):
+        with INPUT.open("rb") as stream:
+            workbook = load_workbook(stream, read_only=True, data_only=True)
+            try:
+                for worksheet in workbook.worksheets:
+                    candidate, preview = process_sheet(
+                        worksheet.iter_rows(values_only=True), worksheet.title
+                    )
+                    previews.append(
+                        f"Sheet {worksheet.title!r}: "
+                        + ("\n".join(preview) if preview else "<no non-empty rows>")
+                    )
+                    if candidate is not None:
+                        result = candidate
+                        break
+            finally:
+                workbook.close()
+    else:
+        candidate, preview = process_sheet(report_rows(INPUT), "CSV")
+        previews.append("CSV: " + ("\n".join(preview) if preview else "<no non-empty rows>"))
+        result = candidate
+
+    if result is None:
+        found = "\n".join(previews) if previews else "<no sheets found>"
+        raise ValueError(
+            "Could not find the expected ageing headers in columns J:V on any report sheet. "
+            "Expected J:V: " + ", ".join(EXPECTED_AGE_HEADERS) +
+            "\nReport preview:\n" + found
+        )
+
+    totals, source_rows, sheet_name = result
     if not source_rows:
-        raise ValueError("Inventory Ageing report contains no quantity rows; existing history was not changed.")
+        raise ValueError(
+            f"Inventory Ageing sheet {sheet_name!r} contains no quantity rows; "
+            "existing history was not changed."
+        )
     if not OUTPUT.is_file():
         raise FileNotFoundError(f"Inventory snapshot not found: {OUTPUT}")
 
@@ -114,9 +155,10 @@ def main() -> None:
             os.remove(temp_path)
 
     print(
-        f"Inventory Ageing snapshot {snapshot['date']} processed: rows={source_rows}; "
-        f"0-30={totals['aged_0_30']}, 30-60={totals['aged_31_60']}, "
-        f"60-120={totals['aged_61_120']}, 120+={totals['aged_120_plus']}",
+        f"Inventory Ageing snapshot {snapshot['date']} processed from sheet {sheet_name!r}: "
+        f"rows={source_rows}; 0-30={totals['aged_0_30']}, "
+        f"30-60={totals['aged_31_60']}, 60-120={totals['aged_61_120']}, "
+        f"120+={totals['aged_120_plus']}",
         flush=True,
     )
 
