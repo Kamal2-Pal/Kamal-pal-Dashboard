@@ -3,9 +3,12 @@ from __future__ import annotations
 
 import glob
 import os
+import re
 import shutil
 import time
+from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from selenium import webdriver
 from selenium.common.exceptions import TimeoutException
@@ -242,7 +245,33 @@ def open_pending_report(driver, timeout=45):
     )
 
 
-def find_report_row(driver, report_terms):
+def report_request_date_matches(cells, expected_date):
+    """Return whether Pending Report's request date is the expected India date."""
+    if not expected_date:
+        return True
+    if len(cells) < 3:
+        return False
+
+    request_date = cells[2].strip()
+    match = re.search(r"\b(\d{1,2}/\d{1,2}/\d{4})\b", request_date)
+    if match:
+        try:
+            parsed = datetime.strptime(match.group(1), "%d/%m/%Y").date().isoformat()
+            return parsed == expected_date
+        except ValueError:
+            return False
+
+    match = re.search(r"\b(\d{4}-\d{1,2}-\d{1,2})\b", request_date)
+    if match:
+        try:
+            parsed = datetime.strptime(match.group(1), "%Y-%m-%d").date().isoformat()
+            return parsed == expected_date
+        except ValueError:
+            return False
+    return False
+
+
+def find_report_row(driver, report_terms, expected_date=None):
     """Find a report row by its visible report-name text in any window/frame."""
     selectors = "tr.jqgrow, tr[role='row'], table.table-bordered tbody tr, table tbody tr"
 
@@ -257,6 +286,8 @@ def find_report_row(driver, report_terms):
                         ch for ch in " ".join(cells).lower() if ch.isalnum()
                     )
                     if not any(term in normalized for term in report_terms):
+                        continue
+                    if not report_request_date_matches(cells, expected_date):
                         continue
                     status = next(
                         (cell.upper() for cell in cells
@@ -362,7 +393,7 @@ def refresh_pending_reports(driver):
     raise RuntimeError("Pending Report opened, but its visible Refresh control was not found")
 
 
-def download_report(driver, report_label, report_terms, filename):
+def download_report(driver, report_label, report_terms, filename, expected_date=None):
     open_pending_report(driver)
     deadline = time.time() + REPORT_TIMEOUT
     while time.time() < deadline:
@@ -372,7 +403,7 @@ def download_report(driver, report_label, report_terms, filename):
         if not find_pending_frame(driver):
             print("Pending Report frame not found; retrying navigation", flush=True)
             time.sleep(2); continue
-        row, status = find_report_row(driver, report_terms)
+        row, status = find_report_row(driver, report_terms, expected_date)
         if row:
             print(f"{report_label} report row: {' '.join(row.text.split())}", flush=True)
             download = row.find_elements(By.CSS_SELECTOR, "img[src*='DownloadData'],img[title*='Download'],img[alt*='Download']")
@@ -450,6 +481,9 @@ def main():
     driver = webdriver.Chrome(options=options)
     try:
         driver.execute_cdp_cmd("Page.setDownloadBehavior", {"behavior": "allow", "downloadPath": str(DOWNLOAD_DIR)})
+        run_date = datetime.now(ZoneInfo("Asia/Kolkata")).date().isoformat()
+        os.environ["INVENTORY_SNAPSHOT_DATE"] = run_date
+        print(f"Using India report date {run_date}; only downloading Vinculum rows requested on this date", flush=True)
         login(driver)
         open_inventory(driver)
         report = download_report(
@@ -457,6 +491,7 @@ def main():
             "Inventory SKU by Bin",
             ("invviewbyskubin",),
             "inventory-report",
+            expected_date=run_date,
         )
         os.environ["INVENTORY_REPORT_FILE"] = str(report)
         import process_inventory_report
@@ -469,6 +504,7 @@ def main():
             "Inventory Ageing",
             ("inventoryageing", "inventoryaging", "invageing", "invaging"),
             "inventory-ageing-report",
+            expected_date=run_date,
         )
         os.environ["INVENTORY_AGEING_REPORT_FILE"] = str(ageing_report)
         import process_inventory_ageing_report
