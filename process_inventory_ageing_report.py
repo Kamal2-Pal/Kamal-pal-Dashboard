@@ -8,6 +8,7 @@ import tempfile
 import zipfile
 from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from openpyxl import load_workbook
 
@@ -207,10 +208,18 @@ def main() -> None:
     snapshots = data.get("snapshots", [])
     if not snapshots:
         raise ValueError("Inventory snapshot file contains no snapshots to attach ageing totals to.")
-    snapshot = max(snapshots, key=lambda item: item.get("date", ""))
+    snapshot_date = os.environ.get("INVENTORY_SNAPSHOT_DATE") or datetime.now(
+        ZoneInfo("Asia/Kolkata")
+    ).date().isoformat()
+    snapshot = next((item for item in snapshots if item.get("date") == snapshot_date), None)
+    if snapshot is None:
+        raise ValueError(
+            f"No inventory snapshot exists for Vinculum report date {snapshot_date}; "
+            "ageing totals were not attached to a different date."
+        )
     snapshot.update(totals)
     snapshot["ageing_source_rows"] = source_rows
-    data["updated_at"] = datetime.now().astimezone().isoformat(timespec="seconds")
+    data["updated_at"] = datetime.now(ZoneInfo("Asia/Kolkata")).isoformat(timespec="seconds")
     data["source"] = "Vinculum Inventory SKU by Bin + Inventory Ageing"
 
     fd, temp_path = tempfile.mkstemp(prefix="inventory-data-", suffix=".json", dir=OUTPUT.parent)
