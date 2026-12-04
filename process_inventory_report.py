@@ -10,6 +10,7 @@ import zipfile
 from collections import defaultdict
 from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from openpyxl import load_workbook
 
@@ -190,7 +191,9 @@ def main() -> None:
             unknown_skus.add(sku)
     if not seen_rows:
         raise ValueError("Inventory report contains no SKU rows; existing history was not changed.")
-    snapshot_date = os.environ.get("INVENTORY_SNAPSHOT_DATE") or datetime.now().astimezone().date().isoformat()
+    snapshot_date = os.environ.get("INVENTORY_SNAPSHOT_DATE") or datetime.now(
+        ZoneInfo("Asia/Kolkata")
+    ).date().isoformat()
     datetime.strptime(snapshot_date, "%Y-%m-%d")
     snap = {"date": snapshot_date,
             "total": sum(totals.values()), "books": totals["books"],
@@ -204,7 +207,7 @@ def main() -> None:
     snapshots = [s for s in snapshots if s.get("date") != snap["date"]]
     snapshots.append(snap)
     snapshots.sort(key=lambda s: s["date"])
-    data = {"updated_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+    data = {"updated_at": datetime.now(ZoneInfo("Asia/Kolkata")).isoformat(timespec="seconds"),
             "source": "Vinculum Inventory SKU by Bin + Inventory Ageing", "snapshots": snapshots[-400:]}
     OUTPUT.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(prefix="inventory-data-", suffix=".json", dir=OUTPUT.parent)
