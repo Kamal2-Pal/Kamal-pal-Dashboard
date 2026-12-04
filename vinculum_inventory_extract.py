@@ -18,7 +18,7 @@ from selenium.webdriver.support.ui import WebDriverWait
 BASE = "https://physicswallah.vineretail.com/eRetailWeb/"
 LOGIN_URL = BASE + "eRetailLogin.action?popup=true"
 DOWNLOAD_DIR = Path("data/downloads").resolve()
-REPORT_TIMEOUT = int(os.getenv("VINCULUM_REPORT_TIMEOUT", "1200"))
+REPORT_TIMEOUT = int(os.getenv("VINCULUM_REPORT_TIMEOUT", "300"))
 
 
 def click(driver, element):
@@ -272,8 +272,9 @@ def report_request_date_matches(cells, expected_date):
 
 
 def find_report_row(driver, report_terms, expected_date=None):
-    """Find a report row by its visible report-name text in any window/frame."""
+    """Find an exact-date report row and collect diagnostics from every frame."""
     selectors = "tr.jqgrow, tr[role='row'], table.table-bordered tbody tr, table tbody tr"
+    diagnostics = []
 
     def search_frame(depth=0):
         try:
@@ -287,13 +288,19 @@ def find_report_row(driver, report_terms, expected_date=None):
                     )
                     if not any(term in normalized for term in report_terms):
                         continue
-                    if not report_request_date_matches(cells, expected_date):
-                        continue
                     status = next(
                         (cell.upper() for cell in cells
                          if cell.strip().upper() in {"SUCCESS", "PENDING", "WIP", "ERROR", "FAILED"}),
                         "",
                     )
+                    request_date = cells[2] if len(cells) > 2 else "<missing>"
+                    row_summary = " | ".join(cells)
+                    if not report_request_date_matches(cells, expected_date):
+                        diagnostics.append(
+                            f"report-name match rejected by date: request_date={request_date!r}; "
+                            f"status={status or '<unknown>'}; row={row_summary}"
+                        )
+                        continue
                     return row, status
                 except Exception:
                     continue
@@ -325,11 +332,12 @@ def find_report_row(driver, report_terms, expected_date=None):
             driver.switch_to.default_content()
             found = search_frame()
             if found[0]:
-                return found
+                return found[0], found[1], list(dict.fromkeys(diagnostics))
         except Exception:
             continue
     driver.switch_to.default_content()
-    return None, ""
+    # Keep diagnostics concise when the same grid is reachable through more than one handle.
+    return None, "", list(dict.fromkeys(diagnostics))
 
 
 def refresh_pending_reports(driver):
@@ -403,7 +411,7 @@ def download_report(driver, report_label, report_terms, filename, expected_date=
         if not find_pending_frame(driver):
             print("Pending Report frame not found; retrying navigation", flush=True)
             time.sleep(2); continue
-        row, status = find_report_row(driver, report_terms, expected_date)
+        row, status, report_diagnostics = find_report_row(driver, report_terms, expected_date)
         if row:
             print(f"{report_label} report row: {' '.join(row.text.split())}", flush=True)
             download = row.find_elements(By.CSS_SELECTOR, "img[src*='DownloadData'],img[title*='Download'],img[alt*='Download']")
@@ -449,22 +457,18 @@ def download_report(driver, report_label, report_terms, filename, expected_date=
             if status in {"ERROR", "FAILED"}:
                 raise RuntimeError(f"Vinculum {report_label} report returned {status}")
         else:
-            visible_rows = []
-            for candidate in driver.find_elements(
-                By.CSS_SELECTOR,
-                "tr.jqgrow, tr[role='row'], table.table-bordered tbody tr, table tbody tr",
-            )[:5]:
-                try:
-                    text = " ".join(candidate.text.split())
-                    if text:
-                        visible_rows.append(text)
-                except Exception:
-                    pass
-            print(
-                f"{report_label} row not found in Pending Report; visible rows: "
-                + (" | ".join(visible_rows) if visible_rows else "<none>"),
-                flush=True,
-            )
+            if report_diagnostics:
+                print(
+                    f"{report_label} row is listed, but none matched India date {expected_date}: "
+                    + " || ".join(report_diagnostics[:5]),
+                    flush=True,
+                )
+            else:
+                print(
+                    f"{report_label} report-name row is absent from the Pending Report grid "
+                    f"after refresh; no matching report rows were found in the page frames.",
+                    flush=True,
+                )
         time.sleep(5)
     raise TimeoutException(f"Vinculum {report_label} report did not reach SUCCESS before timeout")
 
