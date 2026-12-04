@@ -1,3 +1,4 @@
+
 """Download and process the daily Vinculum inventory and ageing reports."""
 from __future__ import annotations
 
@@ -252,7 +253,7 @@ def report_request_date_matches(cells, expected_date):
     if len(cells) < 3:
         return False
 
-    request_date = cells[2].strip()
+    request_date = cells[3].strip()
     match = re.search(r"\b(\d{1,2}/\d{1,2}/\d{4})\b", request_date)
     if match:
         try:
