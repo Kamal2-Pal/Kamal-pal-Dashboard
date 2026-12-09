@@ -1,5 +1,5 @@
 {
-  "updated_at": "2026-12-08T10:13:19+05:30",
+  "updated_at": "2026-12-09T07:01:24+05:30",
   "source": "Vinculum Inventory SKU by Bin + Inventory Ageing",
   "snapshots": [
     {
@@ -94,6 +94,20 @@
       "aged_61_120": 1304093.0,
       "aged_120_plus": 5349601.0,
       "ageing_source_rows": 6187
+    },
+    {
+      "date": "2026-12-09",
+      "total": 10017879.0,
+      "books": 6019160.0,
+      "auxiliary": 1775760.0,
+      "packaging": 2222959.0,
+      "source_rows": 23987,
+      "unmatched_sku_count": 1221,
+      "aged_0_30": 2230652.0,
+      "aged_31_60": 1157476.0,
+      "aged_61_120": 1485284.0,
+      "aged_120_plus": 5357425.0,
+      "ageing_source_rows": 6188
     }
   ]
 }
